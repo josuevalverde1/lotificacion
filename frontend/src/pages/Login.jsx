@@ -1,4 +1,5 @@
-import { useState } from 'react';
+// src/pages/Login.jsx
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Container,
   Paper,
@@ -10,9 +11,18 @@ import {
   InputAdornment,
   IconButton,
   Avatar,
-  Grid,
-  Card,
-  CardContent,
+  Link as MuiLink,
+  Tabs,
+  Tab,
+  Divider,
+  LinearProgress,
+  Chip,
+  Checkbox,
+  FormControlLabel,
+  CircularProgress,
+  CssBaseline,
+  GlobalStyles,
+  Tooltip,
 } from '@mui/material';
 import {
   Email,
@@ -20,320 +30,561 @@ import {
   Visibility,
   VisibilityOff,
   Business,
-  Security,
-  Speed,
-  Analytics,
+  Person,
+  InfoOutlined,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 
+// =======================
+//  CONFIGURACIÓN DE API
+// =======================
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+
+const api = axios.create({
+  baseURL: API_URL,
+  timeout: 12000,
+  withCredentials: false,
+});
+
+// =======================
+//  UTILIDADES
+// =======================
+const isValidEmail = (email) =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email).toLowerCase());
+
+const passwordScore = (pwd) => {
+  let score = 0;
+  if (!pwd) return { score, label: 'Muy débil' };
+  if (pwd.length >= 6) score++;
+  if (pwd.length >= 10) score++;
+  if (/[A-Z]/.test(pwd)) score++;
+  if (/[0-9]/.test(pwd) || /[^A-Za-z0-9]/.test(pwd)) score++;
+  const labels = ['Muy débil', 'Débil', 'Aceptable', 'Fuerte', 'Excelente'];
+  return { score: Math.min(score, 4), label: labels[Math.min(score, 4)] };
+};
+
+const gradientText = {
+  background:
+    'linear-gradient(90deg, #ffffff 0%, #E3F2FD 15%, #BBDEFB 35%, #90CAF9 55%, #64B5F6 75%, #42A5F5 100%)',
+  WebkitBackgroundClip: 'text',
+  WebkitTextFillColor: 'transparent',
+};
+
 const Login = () => {
+  const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [formData, setFormData] = useState({
     email: '',
-    password: ''
+    password: '',
+    username: '',
+    confirmPassword: '',
+    remember: true,
   });
+
   const [error, setError] = useState('');
+  const [okMsg, setOkMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showPassword2, setShowPassword2] = useState(false);
+  const [capsLock, setCapsLock] = useState(false);
+
   const navigate = useNavigate();
+  const abortRef = useRef(null);
+
+  useEffect(() => {
+    const saved = localStorage.getItem('rememberEmail');
+    if (saved) setFormData((p) => ({ ...p, email: saved, remember: true }));
+  }, []);
+
+  const pwdStrength = useMemo(
+    () => passwordScore(formData.password),
+    [formData.password]
+  );
 
   const handleChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value
-    });
+    const { name, value, checked, type } = e.target;
+    setFormData((prev) => ({
+      ...prev,
+      [name]: type === 'checkbox' ? checked : value,
+    }));
+  };
+
+  const normalizeErr = (err) => {
+    if (axios.isCancel(err)) return 'Solicitud cancelada';
+    if (err?.response) {
+      const msg =
+        err.response.data?.message ||
+        err.response.data?.errors?.[0]?.msg ||
+        `Error ${err.response.status}`;
+      return msg;
+    }
+    if (err?.message?.includes('Network')) return 'No hay conexión con el servidor';
+    return err?.message || 'Ocurrió un error';
+  };
+
+  const doLogin = async () => {
+    const { email, password } = formData;
+
+    abortRef.current?.abort();
+    abortRef.current = new AbortController();
+
+    const { data } = await api.post(
+      '/api/auth/login',
+      { email, password },
+      { signal: abortRef.current.signal }
+    );
+
+    localStorage.setItem('token', data.token);
+    localStorage.setItem('user', JSON.stringify(data.user));
+
+    if (formData.remember) localStorage.setItem('rememberEmail', email);
+    else localStorage.removeItem('rememberEmail');
+
+    navigate('/');
+  };
+
+  const doRegister = async () => {
+    const { email, password, username, confirmPassword } = formData;
+
+    if (password !== confirmPassword) {
+      throw new Error('Las contraseñas no coinciden');
+    }
+
+    abortRef.current?.abort();
+    abortRef.current = new AbortController();
+
+    // 👇 Ya NO enviamos role: el backend lo fuerza a 'usuario'
+    const { data } = await api.post(
+      '/api/auth/register',
+      { email, password, username },
+      { signal: abortRef.current.signal }
+    );
+
+    localStorage.setItem('token', data.token);
+    localStorage.setItem('user', JSON.stringify(data.user));
+    setOkMsg('Registro exitoso. ¡Bienvenido!');
+    navigate('/');
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     setError('');
+    setOkMsg('');
 
     try {
-      const response = await axios.post('http://localhost:5000/api/auth/login', formData);
-      localStorage.setItem('token', response.data.token);
-      localStorage.setItem('user', JSON.stringify(response.data.user));
-      navigate('/');
-    } catch (error) {
-      setError(error.response?.data?.message || 'Error al iniciar sesión');
+      if (mode === 'login') await doLogin();
+      else await doRegister();
+    } catch (err) {
+      setError(normalizeErr(err));
     } finally {
       setLoading(false);
     }
   };
 
-  const features = [
-    {
-      icon: <Business sx={{ fontSize: 40, color: 'primary.main' }} />,
-      title: 'Gestión Integral',
-      description: 'Administra propiedades, clientes y contratos en un solo lugar'
-    },
-    {
-      icon: <Security sx={{ fontSize: 40, color: 'secondary.main' }} />,
-      title: 'Seguro y Confiable',
-      description: 'Sistema seguro con autenticación avanzada y respaldo de datos'
-    },
-    {
-      icon: <Speed sx={{ fontSize: 40, color: 'success.main' }} />,
-      title: 'Rápido y Eficiente',
-      description: 'Interfaz optimizada para máxima productividad'
-    },
-    {
-      icon: <Analytics sx={{ fontSize: 40, color: 'info.main' }} />,
-      title: 'Reportes Avanzados',
-      description: 'Análisis detallados y reportes personalizables'
-    }
-  ];
+  const handleKeyUp = (e) => {
+    setCapsLock(e.getModifierState && e.getModifierState('CapsLock'));
+  };
+
+  const isLoginDisabled = useMemo(() => {
+    if (loading) return true;
+    const { email, password } = formData;
+    return !email || !password || !isValidEmail(email);
+  }, [formData, loading]);
+
+  const isRegisterDisabled = useMemo(() => {
+    if (loading) return true;
+    const { email, password, username, confirmPassword } = formData;
+    const baseOk =
+      isValidEmail(email) &&
+      username.trim().length >= 3 &&
+      password.length >= 6 &&
+      confirmPassword.length >= 6;
+    return !(baseOk && password === confirmPassword);
+  }, [formData, loading]);
 
   return (
     <Box
       sx={{
         minHeight: '100vh',
-        background: '#1976D2',
+        p: 0,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        p: 2,
+        background:
+          'radial-gradient(1200px 600px at 10% 10%, rgba(144,202,249,0.35), transparent 60%), radial-gradient(900px 500px at 90% 20%, rgba(41,121,255,0.25), transparent 65%), radial-gradient(900px 700px at 50% 100%, rgba(2,136,209,0.25), transparent 60%), linear-gradient(180deg, #0D47A1 0%, #1565C0 60%, #1976D2 100%)',
+        position: 'relative',
+        overflow: 'hidden',
+        '&:before': {
+          content: '""',
+          position: 'absolute',
+          width: 900,
+          height: 900,
+          borderRadius: '50%',
+          top: -300,
+          left: -300,
+          background:
+            'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.15), transparent 60%)',
+          filter: 'blur(30px)',
+          animation: 'float 12s ease-in-out infinite',
+          pointerEvents: 'none',
+        },
+        '&:after': {
+          content: '""',
+          position: 'absolute',
+          width: 700,
+          height: 700,
+          borderRadius: '50%',
+          bottom: -200,
+          right: -200,
+          background:
+            'radial-gradient(circle at 70% 70%, rgba(255,255,255,0.12), transparent 60%)',
+          filter: 'blur(30px)',
+          animation: 'float 14s ease-in-out infinite reverse',
+          pointerEvents: 'none',
+        },
+        '@keyframes float': {
+          '0%, 100%': { transform: 'translateY(0px)' },
+          '50%': { transform: 'translateY(-20px)' },
+        },
       }}
     >
-      <Container maxWidth="lg">
-        <Grid container spacing={4} alignItems="center">
-          {/* Sección de características */}
-          <Grid item xs={12} md={6}>
-            <Box sx={{ textAlign: { xs: 'center', md: 'left' }, mb: 4 }}>
-              <Typography
-                variant="h2"
-                component="h1"
-                sx={{
-                  fontWeight: 800,
-                  color: 'white',
-                  mb: 2,
-                  fontSize: { xs: '2.5rem', md: '3.5rem' },
+      <CssBaseline />
+
+      <GlobalStyles
+        styles={{
+          'html, body, #root': { height: '100%' },
+          '#root': { maxWidth: 'none', padding: 0, margin: 0, textAlign: 'initial' },
+          body: {
+            background:
+              'radial-gradient(1200px 600px at 10% 10%, rgba(144,202,249,0.35), transparent 60%), radial-gradient(900px 500px at 90% 20%, rgba(41,121,255,0.25), transparent 65%), radial-gradient(900px 700px at 50% 100%, rgba(2,136,209,0.25), transparent 60%), linear-gradient(180deg, #0D47A1 0%, #1565C0 60%, #1976D2 100%)',
+            backgroundAttachment: 'fixed',
+          },
+        }}
+      />
+
+      <Container maxWidth="sm" sx={{ position: 'relative', zIndex: 2, px: { xs: 2, sm: 3 } }}>
+        <Paper
+          elevation={0}
+          sx={{
+            p: { xs: 3, sm: 5 },
+            borderRadius: 5,
+            backdropFilter: 'blur(14px)',
+            background:
+              'linear-gradient(180deg, rgba(255,255,255,0.94) 0%, rgba(255,255,255,0.86) 100%)',
+            border: '1px solid rgba(255,255,255,0.45)',
+            boxShadow:
+              '0 24px 80px rgba(0,0,0,0.28), inset 0 1px 0 rgba(255,255,255,0.35), inset 0 -1px 0 rgba(255,255,255,0.2)',
+          }}
+        >
+          <Box sx={{ textAlign: 'center', mb: 3 }}>
+            <Avatar
+              sx={{
+                width: 84,
+                height: 84,
+                mx: 'auto',
+                mb: 2,
+                background: 'linear-gradient(135deg, #1976D2 0%, #42A5F5 100%)',
+                boxShadow: '0 8px 30px rgba(25,118,210,0.4)',
+              }}
+            >
+              <Business sx={{ fontSize: 42, color: 'white' }} />
+            </Avatar>
+            <Typography component="h1" variant="h3" sx={{ fontWeight: 800, letterSpacing: 0.3, ...gradientText }}>
+              Lotificación Pro
+            </Typography>
+            <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
+              Accede a tu panel para gestionar proyectos y clientes
+            </Typography>
+          </Box>
+
+          <Tabs
+            value={mode}
+            onChange={(_, v) => { setMode(v); setError(''); setOkMsg(''); }}
+            textColor="primary"
+            indicatorColor="primary"
+            centered
+            sx={{
+              mb: 3,
+              '& .MuiTabs-flexContainer': { gap: 1 },
+              '& .MuiTab-root': { borderRadius: 2, minHeight: 44, textTransform: 'none', fontWeight: 700 },
+            }}
+            aria-label="Selector de modo de autenticación"
+          >
+            <Tab label="Iniciar sesión" value="login" />
+            <Tab label="Crear cuenta" value="register" />
+          </Tabs>
+
+          {!!error && (
+            <Alert role="alert" severity="error" sx={{ mb: 2, borderRadius: 2 }}>
+              {error}
+            </Alert>
+          )}
+          {!!okMsg && (
+            <Alert role="status" severity="success" sx={{ mb: 2, borderRadius: 2 }}>
+              {okMsg}
+            </Alert>
+          )}
+
+          <Box id="login-form" component="form" onSubmit={handleSubmit} noValidate autoComplete="on">
+            {mode === 'register' && (
+              <TextField
+                margin="normal"
+                required
+                fullWidth
+                id="username"
+                label="Nombre de usuario"
+                name="username"
+                autoComplete="username"
+                value={formData.username}
+                onChange={handleChange}
+                InputProps={{
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <Person sx={{ color: 'action.active' }} />
+                    </InputAdornment>
+                  ),
                 }}
-              >
-                SIGPC Pro
-              </Typography>
-              <Typography
-                variant="h5"
-                sx={{
-                  color: 'rgba(255, 255, 255, 0.9)',
-                  mb: 4,
-                  fontWeight: 400,
+                sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
+              />
+            )}
+
+            <TextField
+              margin="normal"
+              required
+              fullWidth
+              id="email"
+              label="Correo Electrónico"
+              name="email"
+              autoComplete="email"
+              autoFocus
+              value={formData.email}
+              onChange={handleChange}
+              error={formData.email.length > 0 && !isValidEmail(formData.email)}
+              helperText={
+                formData.email.length > 0 && !isValidEmail(formData.email)
+                  ? 'Correo inválido'
+                  : ' '
+              }
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <Email sx={{ color: 'action.active' }} />
+                  </InputAdornment>
+                ),
+              }}
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
+            />
+
+            <TextField
+              margin="normal"
+              required
+              fullWidth
+              name="password"
+              label="Contraseña"
+              type={showPassword ? 'text' : 'password'}
+              id="password"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              value={formData.password}
+              onChange={handleChange}
+              onKeyUp={handleKeyUp}
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <Lock sx={{ color: 'action.active' }} />
+                  </InputAdornment>
+                ),
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <Tooltip title={capsLock ? 'CapsLock activado' : ''} open={capsLock} arrow>
+                      <IconButton
+                        onClick={() => setShowPassword(!showPassword)}
+                        edge="end"
+                        aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                      >
+                        {showPassword ? <VisibilityOff /> : <Visibility />}
+                      </IconButton>
+                    </Tooltip>
+                  </InputAdornment>
+                ),
+              }}
+              helperText={mode === 'login' ? ' ' : ''}
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
+            />
+
+            {mode === 'register' && formData.password.length > 0 && (
+              <Box sx={{ mt: 0.5, mb: 1.5 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
+                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                    Fuerza: {pwdStrength.label}
+                  </Typography>
+                  <Chip size="small" label={`${formData.password.length} caracteres`} variant="outlined" />
+                  <Tooltip title="Usa 10+ caracteres, mayúsculas, números y un símbolo para mayor seguridad">
+                    <InfoOutlined fontSize="small" sx={{ opacity: 0.6 }} />
+                  </Tooltip>
+                </Box>
+                <LinearProgress
+                  variant="determinate"
+                  value={(pwdStrength.score / 4) * 100}
+                  sx={{
+                    height: 8,
+                    borderRadius: 999,
+                    backgroundColor: 'rgba(0,0,0,0.08)',
+                    '& .MuiLinearProgress-bar': { borderRadius: 999 },
+                  }}
+                />
+              </Box>
+            )}
+
+            {/* Confirmación (solo registro) */}
+            {mode === 'register' && (
+              <TextField
+                margin="normal"
+                required
+                fullWidth
+                name="confirmPassword"
+                label="Confirmar contraseña"
+                type={showPassword2 ? 'text' : 'password'}
+                id="confirmPassword"
+                value={formData.confirmPassword}
+                onChange={handleChange}
+                onKeyUp={handleKeyUp}
+                error={
+                  formData.confirmPassword.length > 0 &&
+                  formData.confirmPassword !== formData.password
+                }
+                helperText={
+                  formData.confirmPassword.length > 0 &&
+                    formData.confirmPassword !== formData.password
+                    ? 'Las contraseñas no coinciden'
+                    : ' '
+                }
+                InputProps={{
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <Lock sx={{ color: 'action.active' }} />
+                    </InputAdornment>
+                  ),
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton
+                        onClick={() => setShowPassword2(!showPassword2)}
+                        edge="end"
+                        aria-label={showPassword2 ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                      >
+                        {showPassword2 ? <VisibilityOff /> : <Visibility />}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
                 }}
-              >
-                Sistema Integral de Gestión de Propiedades y Clientes
+                sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
+              />
+            )}
+
+            {/* Recordarme (solo login) */}
+            {mode === 'login' && (
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 1 }}>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      name="remember"
+                      checked={formData.remember}
+                      onChange={handleChange}
+                      size="small"
+                    />
+                  }
+                  label={<Typography variant="body2">Recordarme</Typography>}
+                />
+                <MuiLink component="button" type="button" sx={{ fontSize: 12, opacity: 0.8 }}>
+                  ¿Olvidaste tu contraseña?
+                </MuiLink>
+              </Box>
+            )}
+
+            <Button
+              type="submit"
+              fullWidth
+              variant="contained"
+              disabled={mode === 'login' ? isLoginDisabled : isRegisterDisabled}
+              sx={{
+                mt: 2,
+                py: 1.4,
+                fontSize: '1.05rem',
+                fontWeight: 700,
+                borderRadius: 3,
+                letterSpacing: 0.3,
+                background: 'linear-gradient(135deg, #1976D2 0%, #42A5F5 100%)',
+                boxShadow:
+                  '0 10px 30px rgba(25,118,210,0.45), 0 2px 8px rgba(25,118,210,0.25) inset',
+                transform: 'translateY(0)',
+                transition: 'all .25s ease',
+                '&:hover': {
+                  transform: 'translateY(-2px)',
+                  boxShadow:
+                    '0 16px 40px rgba(25,118,210,0.55), 0 2px 10px rgba(25,118,210,0.28) inset',
+                },
+              }}
+              startIcon={loading ? <CircularProgress size={18} thickness={5} sx={{ color: 'white' }} /> : null}
+              aria-live="polite"
+            >
+              {loading
+                ? mode === 'login'
+                  ? 'Iniciando sesión...'
+                  : 'Creando cuenta...'
+                : mode === 'login'
+                  ? 'Iniciar sesión'
+                  : 'Registrarme'}
+            </Button>
+
+            <Divider sx={{ my: 3 }}>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                o
               </Typography>
+            </Divider>
+
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1 }}>
+              <Button variant="outlined" fullWidth disabled sx={{ borderRadius: 2, py: 1.1 }}>
+                Continuar con Google
+              </Button>
+              <Button variant="outlined" fullWidth disabled sx={{ borderRadius: 2, py: 1.1 }}>
+                Continuar con Microsoft
+              </Button>
             </Box>
 
-            <Grid container spacing={3}>
-              {features.map((feature, index) => (
-                <Grid item xs={12} sm={6} key={index}>
-                  <Card
-                    sx={{
-                      background: 'rgba(255, 255, 255, 0.1)',
-                      backdropFilter: 'blur(10px)',
-                      border: '1px solid rgba(255, 255, 255, 0.2)',
-                      borderRadius: 3,
-                      transition: 'transform 0.3s ease-in-out',
-                      '&:hover': {
-                        transform: 'translateY(-5px)',
-                      },
-                    }}
+            <Box sx={{ mt: 2.5, textAlign: 'center' }}>
+              {mode === 'login' ? (
+                <Typography variant="body2">
+                  ¿No tienes cuenta?{' '}
+                  <MuiLink
+                    component="button"
+                    type="button"
+                    onClick={() => { setMode('register'); setError(''); setOkMsg(''); }}
                   >
-                    <CardContent sx={{ p: 3, textAlign: 'center' }}>
-                      <Box sx={{ mb: 2 }}>
-                        {feature.icon}
-                      </Box>
-                      <Typography
-                        variant="h6"
-                        sx={{
-                          color: 'white',
-                          fontWeight: 600,
-                          mb: 1,
-                        }}
-                      >
-                        {feature.title}
-                      </Typography>
-                      <Typography
-                        variant="body2"
-                        sx={{
-                          color: 'rgba(255, 255, 255, 0.8)',
-                          lineHeight: 1.5,
-                        }}
-                      >
-                        {feature.description}
-                      </Typography>
-                    </CardContent>
-                  </Card>
-                </Grid>
-              ))}
-            </Grid>
-          </Grid>
-
-          {/* Formulario de login */}
-          <Grid item xs={12} md={6}>
-            <Box sx={{ display: 'flex', justifyContent: 'center' }}>
-              <Paper
-                elevation={24}
-                sx={{
-                  p: 4,
-                  width: '100%',
-                  maxWidth: 400,
-                  borderRadius: 4,
-                  background: 'rgba(255, 255, 255, 0.98)',
-                  backdropFilter: 'blur(20px)',
-                  border: '1px solid rgba(255, 255, 255, 0.3)',
-                }}
-              >
-                <Box sx={{ textAlign: 'center', mb: 3 }}>
-                  <Avatar
-                    sx={{
-                      width: 80,
-                      height: 80,
-                      mx: 'auto',
-                      mb: 2,
-                      background: '#1976D2',
-                    }}
+                    Regístrate
+                  </MuiLink>
+                </Typography>
+              ) : (
+                <Typography variant="body2">
+                  ¿Ya tienes cuenta?{' '}
+                  <MuiLink
+                    component="button"
+                    type="button"
+                    onClick={() => { setMode('login'); setError(''); setOkMsg(''); }}
                   >
-                    <Business sx={{ fontSize: 40, color: 'white' }} />
-                  </Avatar>
-                  <Typography
-                    component="h1"
-                    variant="h4"
-                    sx={{
-                      fontWeight: 700,
-                      color: 'text.primary',
-                      mb: 1,
-                    }}
-                  >
-                    Bienvenido
-                  </Typography>
-                  <Typography
-                    variant="body2"
-                    sx={{
-                      color: 'text.secondary',
-                    }}
-                  >
-                    Inicia sesión para continuar
-                  </Typography>
-                </Box>
-
-                <Box component="form" onSubmit={handleSubmit} sx={{ width: '100%' }}>
-                  {error && (
-                    <Alert
-                      severity="error"
-                      sx={{
-                        mb: 3,
-                        borderRadius: 2,
-                        '& .MuiAlert-icon': {
-                          color: 'error.main',
-                        },
-                      }}
-                    >
-                      {error}
-                    </Alert>
-                  )}
-
-                  <TextField
-                    margin="normal"
-                    required
-                    fullWidth
-                    id="email"
-                    label="Correo Electrónico"
-                    name="email"
-                    autoComplete="email"
-                    autoFocus
-                    value={formData.email}
-                    onChange={handleChange}
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <Email sx={{ color: 'action.active' }} />
-                        </InputAdornment>
-                      ),
-                    }}
-                    sx={{
-                      mb: 2,
-                      '& .MuiOutlinedInput-root': {
-                        borderRadius: 2,
-                      },
-                    }}
-                  />
-
-                  <TextField
-                    margin="normal"
-                    required
-                    fullWidth
-                    name="password"
-                    label="Contraseña"
-                    type={showPassword ? 'text' : 'password'}
-                    id="password"
-                    autoComplete="current-password"
-                    value={formData.password}
-                    onChange={handleChange}
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <Lock sx={{ color: 'action.active' }} />
-                        </InputAdornment>
-                      ),
-                      endAdornment: (
-                        <InputAdornment position="end">
-                          <IconButton
-                            onClick={() => setShowPassword(!showPassword)}
-                            edge="end"
-                          >
-                            {showPassword ? <VisibilityOff /> : <Visibility />}
-                          </IconButton>
-                        </InputAdornment>
-                      ),
-                    }}
-                    sx={{
-                      mb: 3,
-                      '& .MuiOutlinedInput-root': {
-                        borderRadius: 2,
-                      },
-                    }}
-                  />
-
-                  <Button
-                    type="submit"
-                    fullWidth
-                    variant="contained"
-                    disabled={loading}
-                    sx={{
-                      py: 1.5,
-                      fontSize: '1rem',
-                      fontWeight: 600,
-                      borderRadius: 2,
-                      backgroundColor: '#1976D2',
-                      boxShadow: '0 4px 15px rgba(25, 118, 210, 0.4)',
-                      '&:hover': {
-                        backgroundColor: '#1565C0',
-                        boxShadow: '0 6px 20px rgba(25, 118, 210, 0.6)',
-                        transform: 'translateY(-2px)',
-                      },
-                      transition: 'all 0.3s ease-in-out',
-                    }}
-                  >
-                    {loading ? 'Iniciando sesión...' : 'Iniciar Sesión'}
-                  </Button>
-
-                  <Box sx={{ mt: 3, textAlign: 'center' }}>
-                    <Typography
-                      variant="body2"
-                      sx={{
-                        color: 'text.secondary',
-                        fontSize: '0.875rem',
-                      }}
-                    >
-                      Sistema de Gestión Profesional
-                    </Typography>
-                  </Box>
-                </Box>
-              </Paper>
+                    Inicia sesión
+                  </MuiLink>
+                </Typography>
+              )}
             </Box>
-          </Grid>
-        </Grid>
+          </Box>
+        </Paper>
+
+        <Box sx={{ textAlign: 'center', mt: 2, color: 'rgba(255,255,255,0.85)' }}>
+          <Typography variant="caption">
+            © {new Date().getFullYear()} Lotificación Pro — Calidad y precisión
+          </Typography>
+        </Box>
       </Container>
     </Box>
   );

@@ -12,6 +12,8 @@ const getAllLots = async (req, res) => {
   }
 };
 
+
+
 // Get lot by ID
 const getLotById = async (req, res) => {
   try {
